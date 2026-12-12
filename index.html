@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrafficSync AI</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+body{margin:0;background:#101923;color:white;font-family:Arial,sans-serif}
+header{padding:20px;background:#172534}
+h1{margin:0}
+h1 span{color:#42d9b0}
+p{color:#a9bacb;font-size:13px}
+#map{height:45vh;width:100%}
+.panel{padding:15px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:#1d2c3c;padding:15px;border-radius:12px}
+.value{font-size:26px;color:#42d9b0;margin-top:8px}
+button,select{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:10px;margin-top:12px;font-size:16px;color:white}
+button{background:#087f6c;font-weight:bold}
+button:disabled{opacity:0.5}
+select{background:#233344}
+#stop{background:#a83d42}
+#status{padding:12px;background:#233344;border-radius:10px;margin-top:12px}
+footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>TrafficSync <span>AI</span></h1>
+<p>Don't just detect traffic. Prevent it.</p>
+</header>
+<div id="map"></div>
+<div class="panel">
+<div class="stats">
+<div class="card">Speed<div class="value" id="speed">--</div>km/h</div>
+<div class="card">Direction<div class="value" id="direction">--</div></div>
+<div class="card">GPS Accuracy<div class="value" id="accuracy">--</div>metres</div>
+<div class="card">Connected Vehicles<div class="value">N/A</div></div>
+</div>
+<select id="vehicle">
+<option>Car</option>
+<option>Motorcycle</option>
+<option>Truck</option>
+<option>Bus</option>
+<option>Auto Rickshaw</option>
+</select>
+<button id="start" onclick="startJourney()">Start Journey</button>
+<button id="stop" onclick="stopJourney()" disabled>Stop Journey</button>
+<div id="status">GPS tracking is inactive.</div>
+</div>
+<footer>TrafficSync AI V1.0<br>Prototype only. Not a driving safety system.</footer>
+<script>
+const map=L.map('map').setView([19.076,72.8777],12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+maxZoom:19,
+attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+let marker=null, circle=null, watchId=null;
+const el=id=>document.getElementById(id);
+
+function startJourney(){
+if(watchId!==null)return;
+if(!navigator.geolocation){
+el('status').innerText='GPS unavailable.';
+return;
+}
+el('status').innerText='Searching for GPS...';
+el('start').disabled=true;
+el('stop').disabled=false;
+watchId=navigator.geolocation.watchPosition(
+updateLocation,showError,{
+enableHighAccuracy:true,
+maximumAge:0,
+timeout:15000
+});
+}
+
+function updateLocation(p){
+const c=p.coords;
+el('speed').innerText=c.speed===null?'--':(c.speed*3.6).toFixed(1);
+el('accuracy').innerText=Math.round(c.accuracy);
+el('direction').innerText=Number.isFinite(c.heading)?
+['N','NE','E','SE','S','SW','W','NW'][Math.round(c.heading/45)%8]:'--';
+const loc=[c.latitude,c.longitude];
+if(!marker){
+marker=L.marker(loc).addTo(map);
+circle=L.circle(loc,{radius:c.accuracy}).addTo(map);
+map.setView(loc,17);
+}else{
+marker.setLatLng(loc);
+circle.setLatLng(loc);
+circle.setRadius(c.accuracy);
+map.panTo(loc);
+}
+el('status').innerText='GPS active | '+el('vehicle').value+' | Location not shared with other drivers';
+}
+
+function stopJourney(){
+if(watchId!==null){
+navigator.geolocation.clearWatch(watchId);
+watchId=null;
+}
+if(marker){
+map.removeLayer(marker);
+map.removeLayer(circle);
+marker=null;
+circle=null;
+}
+['speed','direction','accuracy'].forEach(id=>el(id).innerText='--');
+el('start').disabled=false;
+el('stop').disabled=true;
+el('status').innerText='Journey stopped. GPS inactive.';
+}
+
+function showError(e){
+stopJourney();
+el('status').innerText='GPS error: '+e.message;
+}
+</script>
+</body>
+  </html>
