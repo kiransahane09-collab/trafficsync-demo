@@ -126,13 +126,97 @@ const supabaseClient = window.supabase.createClient(
 "https://shgmdckrqlukgrocryqv.supabase.co",
 "sb_publishable_-_iq9Tp78Njvu9TDq-vHWw_HW-jAvTJ"
 );
-  supabaseClient.auth.getSession()
-.then(({data, error}) => {
-  if(error){
-    alert("Connection error: " + error.message);
-  }else{
-    alert("Supabase client initialized");
+  const authPanel = document.createElement('div');
+authPanel.style.padding = '15px';
+
+authPanel.innerHTML = `
+<h3>TrafficSync AI Account</h3>
+<input id="email" type="email"
+placeholder="Email address"
+style="width:95%;padding:12px;margin-bottom:10px">
+<input id="password" type="password"
+placeholder="Password"
+style="width:95%;padding:12px">
+<div id="captcha"></div>
+<button id="signup">Create Account</button>
+<button id="login">Login</button>
+<button id="logout">Logout</button>
+<p id="authStatus">Not logged in</p>
+`;
+
+document.querySelector('header').after(authPanel);
+  let captchaToken = '';
+let widgetId;
+
+window.onloadTurnstile = function(){
+  widgetId = turnstile.render('#captcha', {
+    sitekey: '0x4AAAAAAGs1gBE_7gWaL1oY',
+    callback: function(token){
+      captchaToken = token;
+    },
+    'expired-callback': function(){
+      captchaToken = '';
+    },
+    'error-callback': function(){
+      captchaToken = '';
+    }
+  });
+};
+
+const captchaScript = document.createElement('script');
+captchaScript.src =
+'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstile&render=explicit';
+captchaScript.async = true;
+document.head.appendChild(captchaScript);
+
+async function authenticate(signup){
+  const email = el('email').value.trim();
+  const password = el('password').value;
+
+  if(!email || !password){
+    alert('Enter email and password');
+    return;
   }
+
+  if(!captchaToken){
+    alert('Complete security verification');
+    return;
+  }
+
+  const credentials = {
+    email,
+    password,
+    options: {captchaToken}
+  };
+
+  const {data,error} = signup
+    ? await supabaseClient.auth.signUp(credentials)
+    : await supabaseClient.auth.signInWithPassword(credentials);
+
+  captchaToken = '';
+  turnstile.reset(widgetId);
+
+  el('authStatus').innerText = error
+    ? error.message
+    : data.session
+    ? 'Logged in successfully'
+    : 'Check your email to confirm your account';
+}
+
+el('signup').onclick = () => authenticate(true);
+el('login').onclick = () => authenticate(false);
+
+el('logout').onclick = async () => {
+  stopJourney();
+  const {error} = await supabaseClient.auth.signOut();
+  el('authStatus').innerText = error
+    ? error.message : 'Logged out';
+};
+
+supabaseClient.auth.onAuthStateChange((event,session)=>{
+  el('authStatus').innerText = session
+    ? 'Logged in: ' + session.user.email
+    : 'Not logged in';
 });
 </script>
 </body>
