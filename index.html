@@ -15,7 +15,7 @@ body{margin:0;background:#101923;color:white;font-family:Arial,sans-serif}
 header{padding:20px;background:#172534}
 h1{margin:0}
 h1 span{color:#42d9b0}
-p{color:#a9bacb;font-size:13px}
+p{color:#a9bacb;font-size:13px;line-height:1.5}
 #map{height:45vh;width:100%}
 .panel{padding:15px}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -23,12 +23,16 @@ p{color:#a9bacb;font-size:13px}
 .value{font-size:26px;color:#42d9b0;margin-top:8px}
 button,select,input{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:10px;margin-top:12px;font-size:16px}
 button{background:#087f6c;font-weight:bold;color:white}
-button:disabled{opacity:0.5}
+button:disabled{opacity:.5}
 select{background:#233344;color:white}
 #stop{background:#a83d42}
-#status,#dbStatus{padding:12px;background:#233344;border-radius:10px;margin-top:12px}
+#status,#dbStatus,#nearbyStatus{padding:12px;background:#233344;border-radius:10px;margin-top:12px}
 footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 #captcha{margin-top:12px}
+.legend{display:flex;gap:18px;font-size:12px;padding:12px}
+.green{color:#42d9b0}
+.orange{color:#f59e0b}
+[hidden]{display:none!important}
 </style>
 </head>
 
@@ -41,6 +45,7 @@ footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 
 <div class="panel">
 <h3>TrafficSync AI Account</h3>
+
 <div id="authFields">
 <input id="email" type="email" placeholder="Email address">
 <input id="password" type="password" placeholder="Password">
@@ -48,18 +53,45 @@ footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 <button id="signup">Create Account</button>
 <button id="login">Login</button>
 </div>
+
 <button id="logout" hidden>Logout</button>
 <p id="authStatus">Not logged in</p>
 </div>
 
 <div id="map"></div>
 
+<div class="legend">
+<span class="green">● Your vehicle</span>
+<span class="orange">● Nearby vehicle</span>
+</div>
+
 <div class="panel">
+
 <div class="stats">
-<div class="card">Speed<div class="value" id="speed">--</div>km/h</div>
-<div class="card">Direction<div class="value" id="direction">--</div></div>
-<div class="card">GPS Accuracy<div class="value" id="accuracy">--</div>metres</div>
-<div class="card">Connected Vehicles<div class="value">N/A</div></div>
+
+<div class="card">
+Speed
+<div class="value" id="speed">--</div>
+km/h
+</div>
+
+<div class="card">
+Direction
+<div class="value" id="direction">--</div>
+</div>
+
+<div class="card">
+GPS Accuracy
+<div class="value" id="accuracy">--</div>
+metres
+</div>
+
+<div class="card">
+Connected Vehicles
+<div class="value" id="connected">--</div>
+Within 500 m
+</div>
+
 </div>
 
 <select id="vehicle">
@@ -70,17 +102,24 @@ footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 <option>Auto Rickshaw</option>
 </select>
 
-<button id="start" onclick="startJourney()" disabled>Start Journey</button>
-<button id="stop" onclick="stopJourney()" disabled>Stop Journey</button>
+<p>Starting a journey shares your precise GPS location with nearby participating users. Use only for controlled prototype testing.</p>
+
+<button id="start" onclick="startJourney()" disabled>
+Start Journey
+</button>
+
+<button id="stop" onclick="stopJourney()" disabled>
+Stop Journey
+</button>
 
 <div id="status">GPS tracking is inactive.</div>
 <div id="dbStatus">Database: Waiting for login</div>
+<div id="nearbyStatus">Nearby detection inactive.</div>
 
-<p>Your location is uploaded to TrafficSync AI during an active journey. Stop Journey to stop uploading.</p>
 </div>
 
 <footer>
-TrafficSync AI V1.1<br>
+TrafficSync AI V1.2<br>
 Prototype only. Not a driving safety system.
 </footer>
 
@@ -93,41 +132,65 @@ const supabaseClient = window.supabase.createClient(
 "sb_publishable_-_iq9Tp78Njvu9TDq-vHWw_HW-jAvTJ"
 );
 
-const map = L.map('map').setView([19.076,72.8777],12);
+const map = L.map('map').setView(
+[19.076,72.8777],12
+);
 
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+L.tileLayer(
+'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+{
 maxZoom:19,
 attribution:'&copy; OpenStreetMap contributors'
-}).addTo(map);
+}
+).addTo(map);
 
 let marker = null;
 let circle = null;
+let radiusCircle = null;
 let watchId = null;
 let currentUser = null;
 let vehicleId = null;
 let lastUpload = 0;
 let pendingUpload = null;
 let stopping = false;
+let running = false;
+let journeyVersion = 0;
+let journeyUserId = null;
+let gpsTimer = null;
+let nearbyTimer = null;
+let nearbyBusy = false;
 let captchaToken = '';
 let widgetId;
 
+const nearbyLayer = L.layerGroup().addTo(map);
+
 window.onloadTurnstile = function(){
+
 widgetId = turnstile.render('#captcha',{
+
 sitekey:'0x4AAAAAAGslgBE_7gWaL1oY',
+
 callback:function(token){
 captchaToken = token;
 },
+
 'expired-callback':function(){
 captchaToken = '';
 },
+
 'error-callback':function(){
 captchaToken = '';
 }
+
 });
+
 };
 
 const captchaScript = document.createElement('script');
-captchaScript.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstile&render=explicit';
+
+captchaScript.src =
+'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstile&render=explicit';
+
 captchaScript.async = true;
 document.head.appendChild(captchaScript);
 
@@ -168,14 +231,20 @@ el('authStatus').innerText = error
 : 'Check your email to confirm your account';
 
 }catch(e){
+
 el('authStatus').innerText = e.message;
+
 }finally{
+
 captchaToken = '';
+
 if(window.turnstile && widgetId !== undefined){
 turnstile.reset(widgetId);
 }
+
 el('signup').disabled = false;
 el('login').disabled = false;
+
 }
 
 }
@@ -193,40 +262,63 @@ el('authStatus').innerText = currentUser
 
 el('authFields').hidden = !!currentUser;
 el('logout').hidden = !currentUser;
-el('start').disabled = !currentUser || stopping || watchId !== null;
+
+el('start').disabled =
+!currentUser || running || stopping;
 
 if(currentUser){
+
 el('password').value = '';
-if(watchId === null && !stopping){
-el('dbStatus').innerText = 'Database: Logged in. Ready to test.';
+
+if(!running && !stopping){
+el('dbStatus').innerText =
+'Database: Ready';
 }
+
 }else{
-if(watchId !== null){
-stopJourney();
+
+if(running){
+setTimeout(()=>stopJourney(),0);
 }
-el('dbStatus').innerText = 'Database: Waiting for login';
+
+el('dbStatus').innerText =
+'Database: Waiting for login';
+
 }
 
 });
 
 el('logout').onclick = async () => {
 
+if(stopping)return;
+
 el('logout').disabled = true;
 
 try{
+
 await stopJourney();
 
-const {error} = await supabaseClient.auth.signOut();
+const {error} =
+await supabaseClient.auth.signOut();
 
-if(error){
-el('authStatus').innerText = error.message;
-}
+if(error)throw error;
+
 }catch(e){
+
 el('authStatus').innerText = e.message;
+
 }finally{
+
 el('logout').disabled = false;
+
 }
 
+};
+
+const gpsOptions = {
+enableHighAccuracy:true,
+maximumAge:0,
+timeout:15000
 };
 
 function startJourney(){
@@ -236,75 +328,131 @@ alert('Please login first');
 return;
 }
 
-if(watchId !== null || stopping)return;
+if(running || stopping)return;
 
 if(!navigator.geolocation){
 el('status').innerText = 'GPS unavailable.';
 return;
 }
 
+if(!confirm(
+'Share your precise location with nearby participating vehicles during this journey?'
+))return;
+
+running = true;
+journeyVersion++;
+journeyUserId = currentUser.id;
+
+const version = journeyVersion;
+
 vehicleId = null;
 lastUpload = 0;
 
-el('status').innerText = 'Searching for GPS...';
-el('dbStatus').innerText = 'Database: Waiting for GPS';
 el('start').disabled = true;
 el('stop').disabled = false;
 el('vehicle').disabled = true;
 
+el('status').innerText = 'Searching for GPS...';
+el('dbStatus').innerText = 'Waiting for GPS...';
+el('connected').innerText = '--';
+
 watchId = navigator.geolocation.watchPosition(
-updateLocation,
-showError,
-{
-enableHighAccuracy:true,
-maximumAge:0,
-timeout:15000
-}
+p=>updateLocation(p,version),
+e=>showError(e,version),
+gpsOptions
+);
+
+gpsTimer = setInterval(()=>{
+
+if(!running || version !== journeyVersion)return;
+
+navigator.geolocation.getCurrentPosition(
+p=>updateLocation(p,version),
+()=>{},
+gpsOptions
+);
+
+},10000);
+
+nearbyTimer = setInterval(
+()=>refreshNearby(version),5000
 );
 
 }
 
-function updateLocation(p){
+function updateLocation(p,version){
 
-if(watchId === null || stopping || !currentUser)return;
+if(!running ||
+stopping ||
+version !== journeyVersion ||
+!currentUser ||
+currentUser.id !== journeyUserId)return;
 
 const c = p.coords;
 
-el('speed').innerText = Number.isFinite(c.speed)
+el('speed').innerText =
+Number.isFinite(c.speed)
 ? (c.speed*3.6).toFixed(1)
 : '--';
 
-el('accuracy').innerText = Math.round(c.accuracy);
+el('accuracy').innerText =
+Math.round(c.accuracy);
 
-el('direction').innerText = Number.isFinite(c.heading)
-? ['N','NE','E','SE','S','SW','W','NW'][Math.round(c.heading/45)%8]
+el('direction').innerText =
+Number.isFinite(c.heading)
+? ['N','NE','E','SE','S','SW','W','NW']
+[Math.round(c.heading/45)%8]
 : '--';
 
 const loc = [c.latitude,c.longitude];
 
 if(!marker){
 
-marker = L.marker(loc).addTo(map);
-circle = L.circle(loc,{radius:c.accuracy}).addTo(map);
-map.setView(loc,17);
+marker = L.circleMarker(loc,{
+radius:9,
+color:'#ffffff',
+weight:2,
+fillColor:'#42d9b0',
+fillOpacity:1
+}).addTo(map);
+
+marker.bindTooltip('Your vehicle');
+
+circle = L.circle(loc,{
+radius:c.accuracy,
+color:'#42d9b0',
+fillOpacity:.1
+}).addTo(map);
+
+radiusCircle = L.circle(loc,{
+radius:500,
+color:'#42d9b0',
+dashArray:'6 6',
+weight:1,
+fillOpacity:.03
+}).addTo(map);
+
+map.setView(loc,16);
 
 }else{
 
 marker.setLatLng(loc);
 circle.setLatLng(loc);
 circle.setRadius(c.accuracy);
-map.panTo(loc);
+radiusCircle.setLatLng(loc);
 
 }
 
 el('status').innerText =
 'GPS active | ' + el('vehicle').value;
 
-if(!pendingUpload && Date.now()-lastUpload >= 5000){
+if(!pendingUpload &&
+Date.now()-lastUpload >= 5000){
 
 lastUpload = Date.now();
 
-pendingUpload = uploadLocation(c).finally(()=>{
+pendingUpload = uploadLocation(c,version)
+.finally(()=>{
 pendingUpload = null;
 });
 
@@ -312,27 +460,33 @@ pendingUpload = null;
 
 }
 
-async function uploadLocation(c){
-
-if(!currentUser)return;
+async function uploadLocation(c,version){
 
 const payload = {
-user_id:currentUser.id,
+
+user_id:journeyUserId,
 vehicle_type:el('vehicle').value,
 latitude:c.latitude,
 longitude:c.longitude,
-speed:Number.isFinite(c.speed)?c.speed*3.6:null,
-heading:Number.isFinite(c.heading)?c.heading:null,
+
+speed:Number.isFinite(c.speed)
+? c.speed*3.6:null,
+
+heading:Number.isFinite(c.heading)
+? c.heading:null,
+
 accuracy:c.accuracy,
 is_active:true,
 updated_at:new Date().toISOString()
+
 };
 
 try{
 
 if(vehicleId === null){
 
-const {data,error} = await supabaseClient
+const {data,error} =
+await supabaseClient
 .from('vehicles')
 .insert(payload)
 .select('id')
@@ -344,11 +498,12 @@ vehicleId = data.id;
 
 }else{
 
-const {data,error} = await supabaseClient
+const {error} =
+await supabaseClient
 .from('vehicles')
 .update(payload)
 .eq('id',vehicleId)
-.eq('user_id',payload.user_id)
+.eq('user_id',journeyUserId)
 .select('id')
 .single();
 
@@ -356,14 +511,112 @@ if(error)throw error;
 
 }
 
+if(running && version === journeyVersion){
+
 el('dbStatus').innerText =
 'Database: Live GPS synced successfully | ' +
 new Date().toLocaleTimeString();
 
+refreshNearby(version);
+
+}
+
 }catch(e){
+
+if(running){
 
 el('dbStatus').innerText =
 'Database error: ' + e.message;
+
+}
+
+}
+
+}
+
+async function refreshNearby(version){
+
+if(!running ||
+stopping ||
+nearbyBusy ||
+!vehicleId ||
+version !== journeyVersion)return;
+
+nearbyBusy = true;
+
+try{
+
+const {data,error} =
+await supabaseClient.rpc('nearby_vehicles');
+
+if(error)throw error;
+
+if(!running ||
+version !== journeyVersion)return;
+
+nearbyLayer.clearLayers();
+
+let count = 0;
+
+for(const v of data || []){
+
+if(!Number.isFinite(v.latitude) ||
+!Number.isFinite(v.longitude))continue;
+
+const distance =
+Math.round(v.distance_m);
+
+const otherMarker = L.circleMarker(
+[v.latitude,v.longitude],
+{
+radius:8,
+color:'#ffffff',
+weight:2,
+fillColor:'#f59e0b',
+fillOpacity:1
+}
+).addTo(nearbyLayer);
+
+const popup = document.createElement('div');
+
+const speedText = Number.isFinite(v.speed)
+? v.speed.toFixed(1)+' km/h'
+: 'Unavailable';
+
+popup.textContent =
+v.vehicle_type +
+' | Distance: '+distance+' m' +
+' | Speed: '+speedText;
+
+otherMarker.bindPopup(popup);
+
+count++;
+
+}
+
+el('connected').innerText = count;
+
+el('nearbyStatus').innerText =
+count > 0
+? count+' nearby vehicle(s) detected within 500 m'
+: 'No nearby active vehicles detected';
+
+}catch(e){
+
+if(running && version === journeyVersion){
+
+nearbyLayer.clearLayers();
+
+el('connected').innerText = '--';
+
+el('nearbyStatus').innerText =
+'Nearby detection error: '+e.message;
+
+}
+
+}finally{
+
+nearbyBusy = false;
 
 }
 
@@ -374,6 +627,8 @@ async function stopJourney(){
 if(stopping)return;
 
 stopping = true;
+running = false;
+journeyVersion++;
 
 el('start').disabled = true;
 el('stop').disabled = true;
@@ -385,20 +640,43 @@ watchId = null;
 
 }
 
+clearInterval(gpsTimer);
+clearInterval(nearbyTimer);
+
+gpsTimer = null;
+nearbyTimer = null;
+
 if(marker){
 
 map.removeLayer(marker);
-map.removeLayer(circle);
 marker = null;
+
+}
+
+if(circle){
+
+map.removeLayer(circle);
 circle = null;
 
 }
 
-['speed','direction','accuracy'].forEach(
-id => el(id).innerText = '--'
-);
+if(radiusCircle){
 
-el('status').innerText = 'Journey stopped. GPS inactive.';
+map.removeLayer(radiusCircle);
+radiusCircle = null;
+
+}
+
+nearbyLayer.clearLayers();
+
+['speed','direction','accuracy','connected']
+.forEach(id=>el(id).innerText='--');
+
+el('status').innerText =
+'Journey stopped. GPS inactive.';
+
+el('nearbyStatus').innerText =
+'Nearby detection inactive.';
 
 try{
 
@@ -406,16 +684,26 @@ if(pendingUpload){
 await pendingUpload;
 }
 
-if(vehicleId !== null && currentUser){
+if(vehicleId !== null){
 
-const {error} = await supabaseClient
+if(!currentUser ||
+currentUser.id !== journeyUserId){
+
+throw new Error(
+'Session unavailable. Vehicle will expire from nearby detection.'
+);
+
+}
+
+const {error} =
+await supabaseClient
 .from('vehicles')
 .update({
 is_active:false,
 updated_at:new Date().toISOString()
 })
 .eq('id',vehicleId)
-.eq('user_id',currentUser.id)
+.eq('user_id',journeyUserId)
 .select('id')
 .single();
 
@@ -423,17 +711,20 @@ if(error)throw error;
 
 }
 
-el('dbStatus').innerText = 'Database: Journey ended';
+el('dbStatus').innerText =
+'Database: Journey ended';
 
 }catch(e){
 
 el('dbStatus').innerText =
-'GPS stopped, but database status update failed: ' + e.message;
+'GPS stopped. Database status update failed: '+e.message;
 
 }finally{
 
 vehicleId = null;
+journeyUserId = null;
 stopping = false;
+
 el('vehicle').disabled = false;
 el('start').disabled = !currentUser;
 
@@ -441,11 +732,23 @@ el('start').disabled = !currentUser;
 
 }
 
-async function showError(e){
+async function showError(e,version){
+
+if(version !== journeyVersion || !running)return;
+
+if(e.code === 1){
 
 await stopJourney();
 
-el('status').innerText = 'GPS error: ' + e.message;
+el('status').innerText =
+'GPS permission denied.';
+
+}else{
+
+el('status').innerText =
+'Waiting for GPS: '+e.message;
+
+}
 
 }
 
