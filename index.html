@@ -126,6 +126,14 @@ const supabaseClient = window.supabase.createClient(
 "https://shgmdckrqlukgrocryqv.supabase.co",
 "sb_publishable_-_iq9Tp78Njvu9TDq-vHWw_HW-jAvTJ"
 );
+  supabaseClient.auth.getSession()
+.then(({data, error}) => {
+  if(error){
+    alert("Connection error: " + error.message);
+  }else{
+    alert("Supabase client initialized");
+  }
+});
 </script>
 </body>
   </html>
