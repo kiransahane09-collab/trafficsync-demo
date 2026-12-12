@@ -1,11 +1,15 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TrafficSync AI</title>
+
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
 <style>
 body{margin:0;background:#101923;color:white;font-family:Arial,sans-serif}
 header{padding:20px;background:#172534}
@@ -17,21 +21,39 @@ p{color:#a9bacb;font-size:13px}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .card{background:#1d2c3c;padding:15px;border-radius:12px}
 .value{font-size:26px;color:#42d9b0;margin-top:8px}
-button,select{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:10px;margin-top:12px;font-size:16px;color:white}
-button{background:#087f6c;font-weight:bold}
+button,select,input{box-sizing:border-box;width:100%;padding:14px;border:0;border-radius:10px;margin-top:12px;font-size:16px}
+button{background:#087f6c;font-weight:bold;color:white}
 button:disabled{opacity:0.5}
-select{background:#233344}
+select{background:#233344;color:white}
 #stop{background:#a83d42}
-#status{padding:12px;background:#233344;border-radius:10px;margin-top:12px}
+#status,#dbStatus{padding:12px;background:#233344;border-radius:10px;margin-top:12px}
 footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
+#captcha{margin-top:12px}
 </style>
 </head>
+
 <body>
+
 <header>
 <h1>TrafficSync <span>AI</span></h1>
 <p>Don't just detect traffic. Prevent it.</p>
 </header>
+
+<div class="panel">
+<h3>TrafficSync AI Account</h3>
+<div id="authFields">
+<input id="email" type="email" placeholder="Email address">
+<input id="password" type="password" placeholder="Password">
+<div id="captcha"></div>
+<button id="signup">Create Account</button>
+<button id="login">Login</button>
+</div>
+<button id="logout" hidden>Logout</button>
+<p id="authStatus">Not logged in</p>
+</div>
+
 <div id="map"></div>
+
 <div class="panel">
 <div class="stats">
 <div class="card">Speed<div class="value" id="speed">--</div>km/h</div>
@@ -39,6 +61,7 @@ footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 <div class="card">GPS Accuracy<div class="value" id="accuracy">--</div>metres</div>
 <div class="card">Connected Vehicles<div class="value">N/A</div></div>
 </div>
+
 <select id="vehicle">
 <option>Car</option>
 <option>Motorcycle</option>
@@ -46,178 +69,386 @@ footer{text-align:center;padding:15px;color:#a9bacb;font-size:12px}
 <option>Bus</option>
 <option>Auto Rickshaw</option>
 </select>
-<button id="start" onclick="startJourney()">Start Journey</button>
+
+<button id="start" onclick="startJourney()" disabled>Start Journey</button>
 <button id="stop" onclick="stopJourney()" disabled>Stop Journey</button>
+
 <div id="status">GPS tracking is inactive.</div>
+<div id="dbStatus">Database: Waiting for login</div>
+
+<p>Your location is uploaded to TrafficSync AI during an active journey. Stop Journey to stop uploading.</p>
 </div>
-<footer>TrafficSync AI V1.0<br>Prototype only. Not a driving safety system.</footer>
-<script>
-const map=L.map('map').setView([19.076,72.8777],12);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-maxZoom:19,
-attribution:'&copy; OpenStreetMap contributors'
-}).addTo(map);
-let marker=null, circle=null, watchId=null;
-const el=id=>document.getElementById(id);
 
-function startJourney(){
-if(watchId!==null)return;
-if(!navigator.geolocation){
-el('status').innerText='GPS unavailable.';
-return;
-}
-el('status').innerText='Searching for GPS...';
-el('start').disabled=true;
-el('stop').disabled=false;
-watchId=navigator.geolocation.watchPosition(
-updateLocation,showError,{
-enableHighAccuracy:true,
-maximumAge:0,
-timeout:15000
-});
-}
-
-function updateLocation(p){
-const c=p.coords;
-el('speed').innerText=c.speed===null?'--':(c.speed*3.6).toFixed(1);
-el('accuracy').innerText=Math.round(c.accuracy);
-el('direction').innerText=Number.isFinite(c.heading)?
-['N','NE','E','SE','S','SW','W','NW'][Math.round(c.heading/45)%8]:'--';
-const loc=[c.latitude,c.longitude];
-if(!marker){
-marker=L.marker(loc).addTo(map);
-circle=L.circle(loc,{radius:c.accuracy}).addTo(map);
-map.setView(loc,17);
-}else{
-marker.setLatLng(loc);
-circle.setLatLng(loc);
-circle.setRadius(c.accuracy);
-map.panTo(loc);
-}
-el('status').innerText='GPS active | '+el('vehicle').value+' | Location not shared with other drivers';
-}
-
-function stopJourney(){
-if(watchId!==null){
-navigator.geolocation.clearWatch(watchId);
-watchId=null;
-}
-if(marker){
-map.removeLayer(marker);
-map.removeLayer(circle);
-marker=null;
-circle=null;
-}
-['speed','direction','accuracy'].forEach(id=>el(id).innerText='--');
-el('start').disabled=false;
-el('stop').disabled=true;
-el('status').innerText='Journey stopped. GPS inactive.';
-}
-
-function showError(e){
-stopJourney();
-el('status').innerText='GPS error: '+e.message;
-}
-</script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<footer>
+TrafficSync AI V1.1<br>
+Prototype only. Not a driving safety system.
+</footer>
 
 <script>
+
+const el = id => document.getElementById(id);
+
 const supabaseClient = window.supabase.createClient(
 "https://shgmdckrqlukgrocryqv.supabase.co",
 "sb_publishable_-_iq9Tp78Njvu9TDq-vHWw_HW-jAvTJ"
 );
-  const authPanel = document.createElement('div');
-authPanel.style.padding = '15px';
 
-authPanel.innerHTML = `
-<h3>TrafficSync AI Account</h3>
-<input id="email" type="email"
-placeholder="Email address"
-style="width:95%;padding:12px;margin-bottom:10px">
-<input id="password" type="password"
-placeholder="Password"
-style="width:95%;padding:12px">
-<div id="captcha"></div>
-<button id="signup">Create Account</button>
-<button id="login">Login</button>
-<button id="logout">Logout</button>
-<p id="authStatus">Not logged in</p>
-`;
+const map = L.map('map').setView([19.076,72.8777],12);
 
-document.querySelector('header').after(authPanel);
-  let captchaToken = '';
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+maxZoom:19,
+attribution:'&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+let marker = null;
+let circle = null;
+let watchId = null;
+let currentUser = null;
+let vehicleId = null;
+let lastUpload = 0;
+let pendingUpload = null;
+let stopping = false;
+let captchaToken = '';
 let widgetId;
 
 window.onloadTurnstile = function(){
-  widgetId = turnstile.render('#captcha', {
-    sitekey: '0x4AAAAAAGslgBE_7gWaL1oY',
-    callback: function(token){
-      captchaToken = token;
-    },
-    'expired-callback': function(){
-      captchaToken = '';
-    },
-    'error-callback': function(){
-      captchaToken = '';
-    }
-  });
+widgetId = turnstile.render('#captcha',{
+sitekey:'0x4AAAAAAGslgBE_7gWaL1oY',
+callback:function(token){
+captchaToken = token;
+},
+'expired-callback':function(){
+captchaToken = '';
+},
+'error-callback':function(){
+captchaToken = '';
+}
+});
 };
 
 const captchaScript = document.createElement('script');
-captchaScript.src =
-'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstile&render=explicit';
+captchaScript.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onloadTurnstile&render=explicit';
 captchaScript.async = true;
 document.head.appendChild(captchaScript);
 
 async function authenticate(signup){
-  const email = el('email').value.trim();
-  const password = el('password').value;
 
-  if(!email || !password){
-    alert('Enter email and password');
-    return;
-  }
+const email = el('email').value.trim();
+const password = el('password').value;
 
-  if(!captchaToken){
-    alert('Complete security verification');
-    return;
-  }
+if(!email || !password){
+alert('Enter email and password');
+return;
+}
 
-  const credentials = {
-    email,
-    password,
-    options: {captchaToken}
-  };
+if(!captchaToken){
+alert('Complete security verification');
+return;
+}
 
-  const {data,error} = signup
-    ? await supabaseClient.auth.signUp(credentials)
-    : await supabaseClient.auth.signInWithPassword(credentials);
+el('signup').disabled = true;
+el('login').disabled = true;
 
-  captchaToken = '';
-  turnstile.reset(widgetId);
+try{
 
-  el('authStatus').innerText = error
-    ? error.message
-    : data.session
-    ? 'Logged in successfully'
-    : 'Check your email to confirm your account';
+const credentials = {
+email,
+password,
+options:{captchaToken}
+};
+
+const {data,error} = signup
+? await supabaseClient.auth.signUp(credentials)
+: await supabaseClient.auth.signInWithPassword(credentials);
+
+el('authStatus').innerText = error
+? error.message
+: data.session
+? 'Logged in: ' + data.session.user.email
+: 'Check your email to confirm your account';
+
+}catch(e){
+el('authStatus').innerText = e.message;
+}finally{
+captchaToken = '';
+if(window.turnstile && widgetId !== undefined){
+turnstile.reset(widgetId);
+}
+el('signup').disabled = false;
+el('login').disabled = false;
+}
+
 }
 
 el('signup').onclick = () => authenticate(true);
 el('login').onclick = () => authenticate(false);
 
+supabaseClient.auth.onAuthStateChange((event,session)=>{
+
+currentUser = session ? session.user : null;
+
+el('authStatus').innerText = currentUser
+? 'Logged in: ' + currentUser.email
+: 'Not logged in';
+
+el('authFields').hidden = !!currentUser;
+el('logout').hidden = !currentUser;
+el('start').disabled = !currentUser || stopping || watchId !== null;
+
+if(currentUser){
+el('password').value = '';
+if(watchId === null && !stopping){
+el('dbStatus').innerText = 'Database: Logged in. Ready to test.';
+}
+}else{
+if(watchId !== null){
+stopJourney();
+}
+el('dbStatus').innerText = 'Database: Waiting for login';
+}
+
+});
+
 el('logout').onclick = async () => {
-  stopJourney();
-  const {error} = await supabaseClient.auth.signOut();
-  el('authStatus').innerText = error
-    ? error.message : 'Logged out';
+
+el('logout').disabled = true;
+
+try{
+await stopJourney();
+
+const {error} = await supabaseClient.auth.signOut();
+
+if(error){
+el('authStatus').innerText = error.message;
+}
+}catch(e){
+el('authStatus').innerText = e.message;
+}finally{
+el('logout').disabled = false;
+}
+
 };
 
-supabaseClient.auth.onAuthStateChange((event,session)=>{
-  el('authStatus').innerText = session
-    ? 'Logged in: ' + session.user.email
-    : 'Not logged in';
+function startJourney(){
+
+if(!currentUser){
+alert('Please login first');
+return;
+}
+
+if(watchId !== null || stopping)return;
+
+if(!navigator.geolocation){
+el('status').innerText = 'GPS unavailable.';
+return;
+}
+
+vehicleId = null;
+lastUpload = 0;
+
+el('status').innerText = 'Searching for GPS...';
+el('dbStatus').innerText = 'Database: Waiting for GPS';
+el('start').disabled = true;
+el('stop').disabled = false;
+el('vehicle').disabled = true;
+
+watchId = navigator.geolocation.watchPosition(
+updateLocation,
+showError,
+{
+enableHighAccuracy:true,
+maximumAge:0,
+timeout:15000
+}
+);
+
+}
+
+function updateLocation(p){
+
+if(watchId === null || stopping || !currentUser)return;
+
+const c = p.coords;
+
+el('speed').innerText = Number.isFinite(c.speed)
+? (c.speed*3.6).toFixed(1)
+: '--';
+
+el('accuracy').innerText = Math.round(c.accuracy);
+
+el('direction').innerText = Number.isFinite(c.heading)
+? ['N','NE','E','SE','S','SW','W','NW'][Math.round(c.heading/45)%8]
+: '--';
+
+const loc = [c.latitude,c.longitude];
+
+if(!marker){
+
+marker = L.marker(loc).addTo(map);
+circle = L.circle(loc,{radius:c.accuracy}).addTo(map);
+map.setView(loc,17);
+
+}else{
+
+marker.setLatLng(loc);
+circle.setLatLng(loc);
+circle.setRadius(c.accuracy);
+map.panTo(loc);
+
+}
+
+el('status').innerText =
+'GPS active | ' + el('vehicle').value;
+
+if(!pendingUpload && Date.now()-lastUpload >= 5000){
+
+lastUpload = Date.now();
+
+pendingUpload = uploadLocation(c).finally(()=>{
+pendingUpload = null;
 });
+
+}
+
+}
+
+async function uploadLocation(c){
+
+if(!currentUser)return;
+
+const payload = {
+user_id:currentUser.id,
+vehicle_type:el('vehicle').value,
+latitude:c.latitude,
+longitude:c.longitude,
+speed:Number.isFinite(c.speed)?c.speed*3.6:null,
+heading:Number.isFinite(c.heading)?c.heading:null,
+accuracy:c.accuracy,
+is_active:true,
+updated_at:new Date().toISOString()
+};
+
+try{
+
+if(vehicleId === null){
+
+const {data,error} = await supabaseClient
+.from('vehicles')
+.insert(payload)
+.select('id')
+.single();
+
+if(error)throw error;
+
+vehicleId = data.id;
+
+}else{
+
+const {data,error} = await supabaseClient
+.from('vehicles')
+.update(payload)
+.eq('id',vehicleId)
+.eq('user_id',payload.user_id)
+.select('id')
+.single();
+
+if(error)throw error;
+
+}
+
+el('dbStatus').innerText =
+'Database: Live GPS synced successfully | ' +
+new Date().toLocaleTimeString();
+
+}catch(e){
+
+el('dbStatus').innerText =
+'Database error: ' + e.message;
+
+}
+
+}
+
+async function stopJourney(){
+
+if(stopping)return;
+
+stopping = true;
+
+el('start').disabled = true;
+el('stop').disabled = true;
+
+if(watchId !== null){
+
+navigator.geolocation.clearWatch(watchId);
+watchId = null;
+
+}
+
+if(marker){
+
+map.removeLayer(marker);
+map.removeLayer(circle);
+marker = null;
+circle = null;
+
+}
+
+['speed','direction','accuracy'].forEach(
+id => el(id).innerText = '--'
+);
+
+el('status').innerText = 'Journey stopped. GPS inactive.';
+
+try{
+
+if(pendingUpload){
+await pendingUpload;
+}
+
+if(vehicleId !== null && currentUser){
+
+const {error} = await supabaseClient
+.from('vehicles')
+.update({
+is_active:false,
+updated_at:new Date().toISOString()
+})
+.eq('id',vehicleId)
+.eq('user_id',currentUser.id)
+.select('id')
+.single();
+
+if(error)throw error;
+
+}
+
+el('dbStatus').innerText = 'Database: Journey ended';
+
+}catch(e){
+
+el('dbStatus').innerText =
+'GPS stopped, but database status update failed: ' + e.message;
+
+}finally{
+
+vehicleId = null;
+stopping = false;
+el('vehicle').disabled = false;
+el('start').disabled = !currentUser;
+
+}
+
+}
+
+async function showError(e){
+
+await stopJourney();
+
+el('status').innerText = 'GPS error: ' + e.message;
+
+}
+
 </script>
 </body>
-  </html>
+</html>
