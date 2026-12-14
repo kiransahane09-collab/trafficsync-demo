@@ -753,5 +753,164 @@ el('status').innerText =
 }
 
 </script>
+  
+<script>
+const trafficPanel = document.createElement('div');
+trafficPanel.className = 'panel';
+
+trafficPanel.innerHTML = `
+<h3>Live Traffic Intelligence</h3>
+
+<div class="card">
+Traffic Condition
+<div class="value" id="trafficCondition">
+Inactive
+</div>
+</div>
+
+<div class="stats" style="margin-top:10px">
+
+<div class="card">
+Vehicle Samples
+<div class="value" id="trafficCount">--</div>
+</div>
+
+<div class="card">
+Average Speed
+<div class="value" id="trafficSpeed">--</div>
+km/h
+</div>
+
+<div class="card">
+Stationary Vehicles
+<div class="value" id="trafficStationary">--</div>
+</div>
+
+<div class="card">
+Confidence
+<div class="value" id="trafficConfidence">--</div>
+</div>
+
+</div>
+
+<p id="trafficUpdate">
+Start journey to analyse traffic.
+</p>
+
+<p>
+Experimental analysis of participating vehicles
+within 500 metres. Not road-specific.
+</p>
+`;
+
+document.querySelector('footer')
+.before(trafficPanel);
+
+document.querySelector('footer').innerHTML =
+'TrafficSync AI V1.3<br>Prototype only. Not a driving safety system.';
+
+let trafficBusy = false;
+
+function resetTraffic(){
+    el('trafficCondition').textContent = 'Inactive';
+    el('trafficCondition').style.color = '#a9bacb';
+
+    ['trafficCount','trafficSpeed',
+     'trafficStationary','trafficConfidence']
+    .forEach(id => el(id).textContent = '--');
+
+    el('trafficUpdate').textContent =
+    'Start journey to analyse traffic.';
+}
+
+async function refreshTraffic(){
+
+    if(!running || stopping || !currentUser){
+        resetTraffic();
+        return;
+    }
+
+    if(!vehicleId || trafficBusy)return;
+
+    const version = journeyVersion;
+    trafficBusy = true;
+
+    try{
+
+        const {data,error} =
+        await supabaseClient.rpc(
+            'live_traffic_analysis'
+        );
+
+        if(error)throw error;
+
+        if(!running ||
+           version !== journeyVersion)return;
+
+        const t = data && data[0];
+
+        if(!t)throw new Error('No analysis returned');
+
+        el('trafficCount').textContent =
+        t.vehicle_count;
+
+        el('trafficSpeed').textContent =
+        t.vehicle_count > 0
+        ? Number(t.average_speed).toFixed(1)
+        : '--';
+
+        el('trafficStationary').textContent =
+        t.vehicle_count > 0
+        ? Number(t.stationary_percentage)
+          .toFixed(1) + '%'
+        : '--';
+
+        el('trafficConfidence').textContent =
+        t.confidence_level;
+
+        el('trafficCondition').textContent =
+        t.traffic_status;
+
+        const colors = {
+            'Free Flow':'#42d9b0',
+            'Moderate Traffic':'#fbbf24',
+            'Heavy Traffic':'#ef4444',
+            'Insufficient Data':'#a9bacb'
+        };
+
+        el('trafficCondition').style.color =
+        colors[t.traffic_status] || '#a9bacb';
+
+        el('trafficUpdate').textContent =
+        'Last updated: ' +
+        new Date().toLocaleTimeString();
+
+    }catch(e){
+
+        if(running && version === journeyVersion){
+            resetTraffic();
+
+            el('trafficCondition').textContent =
+            'Analysis unavailable';
+
+            el('trafficUpdate').textContent =
+            'Analysis error: ' + e.message;
+        }
+
+    }finally{
+        trafficBusy = false;
+    }
+}
+
+const originalStopJourney = stopJourney;
+
+stopJourney = async function(){
+    resetTraffic();
+    await originalStopJourney();
+};
+
+setInterval(refreshTraffic,5000);
+
+  </script>
 </body>
 </html>
