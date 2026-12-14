@@ -1322,5 +1322,430 @@ setInterval(refreshRoad,5000);
 
 })();
 </script>
+
+<script>
+(function(){
+
+const KEY = 'trafficsync_field_test_v151';
+
+let rows = [];
+let latestGPS = null;
+let started = 0;
+let recording = false;
+let busy = false;
+let session = 0;
+
+try {
+  const saved = JSON.parse(
+    localStorage.getItem(KEY) || '[]'
+  );
+  if(Array.isArray(saved)) rows = saved;
+}catch(e){}
+
+const panel = document.createElement('div');
+panel.className = 'panel';
+
+panel.innerHTML = `
+<h3>Field Test Logger</h3>
+
+<div class="stats">
+
+<div class="card">
+Recording Status
+<div class="value" id="logState">
+Ready
+</div>
+</div>
+
+<div class="card">
+Recorded Samples
+<div class="value" id="logCount">0</div>
+</div>
+
+<div class="card">
+Journey Duration
+<div class="value" id="logDuration">
+00:00:00
+</div>
+</div>
+
+<div class="card">
+Recording Interval
+<div class="value">5 sec</div>
+</div>
+
+</div>
+
+<button id="downloadTest">
+Download Test Report (CSV)
+</button>
+
+<button id="clearTest"
+style="background:#a83d42">
+Clear Saved Report
+</button>
+
+<p id="logMessage">
+Report contains private GPS data.
+</p>
+`;
+
+const footer = document.querySelector('footer');
+footer.before(panel);
+
+footer.innerHTML =
+'TrafficSync AI V1.5.1<br>' +
+'Prototype only. Not a driving safety system.';
+
+const get = id => document.getElementById(id);
+
+function saveReport(){
+  try{
+    localStorage.setItem(
+      KEY, JSON.stringify(rows)
+    );
+  }catch(e){
+    get('logMessage').textContent =
+    'Local storage failed. Download before closing.';
+  }
+}
+
+function updateLogger(){
+
+  get('logCount').textContent = rows.length;
+
+  get('downloadTest').disabled =
+    recording || rows.length === 0;
+
+  get('clearTest').disabled = recording;
+
+  if(recording){
+
+    const seconds = Math.floor(
+      (Date.now()-started)/1000
+    );
+
+    get('logDuration').textContent =
+      new Date(seconds*1000)
+      .toISOString().slice(11,19);
+
+  }
+}
+
+function numberOrBlank(value){
+  return Number.isFinite(value)
+    ? value : '';
+}
+
+const originalUpdate = window.updateLocation;
+
+window.updateLocation = function(p,version){
+
+  if(running &&
+     !stopping &&
+     version === journeyVersion){
+
+    const c = p.coords;
+
+    latestGPS = {
+      timestamp:new Date(p.timestamp).toISOString(),
+      latitude:c.latitude,
+      longitude:c.longitude,
+      speed:Number.isFinite(c.speed)
+        ? c.speed*3.6 : '',
+      heading:numberOrBlank(c.heading),
+      accuracy:numberOrBlank(c.accuracy)
+    };
+
+  }
+
+  return originalUpdate.apply(this,arguments);
+
+};
+
+const originalStart = window.startJourney;
+
+window.startJourney = function(){
+
+  if(!running && rows.length){
+
+    if(!confirm(
+      'A saved test report exists. ' +
+      'Start a new report and replace it?'
+    ))return;
+
+  }
+
+  const wasRunning = running;
+
+  const result = originalStart.apply(
+    this,arguments
+  );
+
+  if(!wasRunning && running){
+
+    session++;
+    rows = [];
+    latestGPS = null;
+    started = Date.now();
+    recording = true;
+
+    saveReport();
+
+    get('logState').textContent =
+      'Recording';
+
+    get('logMessage').textContent =
+      'Automatic field testing active.';
+
+    updateLogger();
+
+  }
+
+  return result;
+
+};
+
+const originalStop = window.stopJourney;
+
+window.stopJourney = async function(){
+
+  if(recording){
+
+    updateLogger();
+
+    recording = false;
+    session++;
+
+    saveReport();
+
+    get('logState').textContent =
+      'Completed';
+
+    get('logMessage').textContent =
+      'Journey saved. Download your report.';
+
+    updateLogger();
+
+  }
+
+  return await originalStop.apply(
+    this,arguments
+  );
+
+};
+
+async function collectSample(){
+
+  if(!recording || !running ||
+     stopping || busy)return;
+
+  busy = true;
+
+  const currentSession = session;
+  const gps = latestGPS
+    ? {...latestGPS} : {};
+
+  const sample = {
+    recorded_at:new Date().toISOString(),
+    gps_timestamp:gps.timestamp || '',
+    latitude:gps.latitude ?? '',
+    longitude:gps.longitude ?? '',
+    speed_kmh:gps.speed ?? '',
+    heading_deg:gps.heading ?? '',
+    accuracy_m:gps.accuracy ?? '',
+    gps_age_seconds:gps.timestamp
+      ? Math.max(0,
+          (Date.now()-Date.parse(gps.timestamp))/1000
+        ).toFixed(1)
+      : '',
+    road_name:'',
+    osm_way_id:'',
+    match_status:'Waiting for GPS',
+    confidence_score:'',
+    distance_from_road_m:'',
+    heading_difference_deg:'',
+    database_status:
+      get('dbStatus').textContent,
+    rpc_completed_at:'',
+    error:''
+  };
+
+  try{
+
+    if(vehicleId && currentUser){
+
+      const {data,error} =
+        await supabaseClient
+          .rpc('live_road_match');
+
+      if(error)throw error;
+
+      const r = Array.isArray(data)
+        ? data[0] : data;
+
+      sample.rpc_completed_at =
+        new Date().toISOString();
+
+      if(r){
+
+        sample.road_name =
+          r.road_name ?? '';
+
+        sample.osm_way_id =
+          r.osm_way_id ?? '';
+
+        sample.match_status =
+          r.final_status ??
+          r.match_status ??
+          'Unconfirmed';
+
+        sample.confidence_score =
+          r.confidence_score ?? '';
+
+        sample.distance_from_road_m =
+          r.distance_m ?? '';
+
+        sample.heading_difference_deg =
+          r.angle_difference ?? '';
+
+      }else{
+
+        sample.match_status =
+          'No reliable match';
+
+      }
+
+    }
+
+  }catch(e){
+
+    sample.match_status = 'API error';
+    sample.error = e.message || String(e);
+
+  }finally{
+
+    if(recording &&
+       currentSession === session){
+
+      rows.push(sample);
+      saveReport();
+      updateLogger();
+
+    }
+
+    busy = false;
+
+  }
+
+}
+
+setInterval(collectSample,5000);
+setInterval(updateLogger,1000);
+
+get('downloadTest').onclick = function(){
+
+  if(!rows.length)return;
+
+  const columns = [
+    'recorded_at',
+    'gps_timestamp',
+    'latitude',
+    'longitude',
+    'speed_kmh',
+    'heading_deg',
+    'accuracy_m',
+    'gps_age_seconds',
+    'road_name',
+    'osm_way_id',
+    'match_status',
+    'confidence_score',
+    'distance_from_road_m',
+    'heading_difference_deg',
+    'database_status',
+    'rpc_completed_at',
+    'error'
+  ];
+
+  function escapeCSV(value){
+
+    let s = String(value ?? '');
+
+    if(typeof value === 'string' &&
+       /^[=+\-@\t\r]/.test(s)){
+      s = "'" + s;
+    }
+
+    return '"' +
+      s.replace(/"/g,'""') + '"';
+
+  }
+
+  const csv = [
+    columns.join(','),
+    ...rows.map(row =>
+      columns.map(key =>
+        escapeCSV(row[key])
+      ).join(',')
+    )
+  ].join('\r\n');
+
+  const blob = new Blob(
+    ['\uFEFF',csv],
+    {type:'text/csv;charset=utf-8;'}
+  );
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+
+  a.href = url;
+
+  a.download =
+    'TrafficSync_Field_Test_' +
+    new Date().toISOString()
+      .replace(/[:.]/g,'-') +
+    '.csv';
+
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  setTimeout(
+    ()=>URL.revokeObjectURL(url),10000
+  );
+
+};
+
+get('clearTest').onclick = function(){
+
+  if(recording)return;
+
+  if(!confirm('Delete saved test report?'))
+    return;
+
+  rows = [];
+  saveReport();
+
+  get('logState').textContent = 'Ready';
+  get('logDuration').textContent = '00:00:00';
+  get('logMessage').textContent = 'Report cleared.';
+
+  updateLogger();
+
+};
+
+if(rows.length){
+
+  get('logState').textContent = 'Saved';
+
+  get('logMessage').textContent =
+    'Previous report available for download.';
+
+}
+
+updateLogger();
+
+})();
+        </script>
 </body>
 </html>
