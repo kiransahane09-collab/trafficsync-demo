@@ -912,5 +912,191 @@ stopJourney = async function(){
 setInterval(refreshTraffic,5000);
 
   </script>
+  
+<script>
+(() => {
+
+const forwardPanel = document.createElement('div');
+forwardPanel.className = 'panel';
+
+forwardPanel.innerHTML = `
+<h3>Traffic Ahead Intelligence</h3>
+
+<div class="card">
+Traffic Ahead
+<div class="value" id="forwardStatus">
+Inactive
+</div>
+</div>
+
+<div class="stats" style="margin-top:10px">
+
+<div class="card">
+Vehicles Ahead
+<div class="value" id="forwardCount">--</div>
+</div>
+
+<div class="card">
+Nearest Vehicle
+<div class="value" id="forwardNearest">--</div>
+</div>
+
+<div class="card">
+Average Speed
+<div class="value" id="forwardSpeed">--</div>
+</div>
+
+<div class="card">
+Stationary Vehicles
+<div class="value" id="forwardStationary">--</div>
+</div>
+
+<div class="card">
+GPS Reliability
+<div class="value" id="forwardGPS">--</div>
+</div>
+
+<div class="card">
+Confidence
+<div class="value" id="forwardConfidence">--</div>
+</div>
+
+</div>
+
+<p id="forwardUpdate">
+Start journey to analyse traffic ahead.
+</p>
+
+<p>
+Experimental forward corridor analysis
+within 500 metres.
+Not verified road-specific traffic.
+</p>
+`;
+
+document.querySelector('footer')
+.before(forwardPanel);
+
+document.querySelector('footer').innerHTML =
+'TrafficSync AI V1.4<br>Prototype only. Not a driving safety system.';
+
+let forwardBusy = false;
+
+function resetForward(){
+    el('forwardStatus').textContent = 'Inactive';
+    el('forwardStatus').style.color = '#a9bacb';
+
+    [
+        'forwardCount',
+        'forwardNearest',
+        'forwardSpeed',
+        'forwardStationary',
+        'forwardGPS',
+        'forwardConfidence'
+    ].forEach(id => {
+        el(id).textContent = '--';
+    });
+
+    el('forwardUpdate').textContent =
+    'Start journey to analyse traffic ahead.';
+}
+
+async function refreshForward(){
+
+    if(!running || stopping || !currentUser){
+        resetForward();
+        return;
+    }
+
+    if(!vehicleId || forwardBusy)return;
+
+    const version = journeyVersion;
+    forwardBusy = true;
+
+    try{
+
+        const {data,error} =
+        await supabaseClient.rpc(
+            'live_forward_traffic'
+        );
+
+        if(error)throw error;
+
+        if(!running || stopping ||
+           version !== journeyVersion)return;
+
+        const t = data && data[0];
+
+        if(!t)throw new Error('No analysis returned');
+
+        el('forwardStatus').textContent =
+        t.traffic_status;
+
+        el('forwardCount').textContent =
+        t.reference_status === 'Ready'
+        ? t.vehicles_ahead : '--';
+
+        el('forwardNearest').textContent =
+        t.nearest_vehicle_m == null
+        ? '--'
+        : Number(t.nearest_vehicle_m)
+          .toFixed(1) + ' m';
+
+        el('forwardSpeed').textContent =
+        t.average_speed == null
+        ? '--'
+        : Number(t.average_speed)
+          .toFixed(1) + ' km/h';
+
+        el('forwardStationary').textContent =
+        t.stationary_percentage == null
+        ? '--'
+        : Number(t.stationary_percentage)
+          .toFixed(1) + '%';
+
+        el('forwardGPS').textContent =
+        t.reference_status;
+
+        el('forwardConfidence').textContent =
+        t.confidence_level;
+
+        const colors = {
+            'Free Flow':'#42d9b0',
+            'Moderate Traffic':'#fbbf24',
+            'Heavy Traffic':'#ef4444',
+            'Insufficient Data':'#a9bacb',
+            'Analysis Unavailable':'#a9bacb'
+        };
+
+        el('forwardStatus').style.color =
+        colors[t.traffic_status] || '#a9bacb';
+
+        el('forwardUpdate').textContent =
+        'Last updated: ' +
+        new Date().toLocaleTimeString();
+
+    }catch(e){
+
+        if(running && !stopping &&
+           version === journeyVersion){
+
+            resetForward();
+
+            el('forwardStatus').textContent =
+            'Analysis unavailable';
+
+            el('forwardUpdate').textContent =
+            'Analysis error: ' + e.message;
+        }
+
+    }finally{
+        forwardBusy = false;
+    }
+}
+
+setInterval(refreshForward,5000);
+
+})();
+          </script> 
 </body>
 </html>
