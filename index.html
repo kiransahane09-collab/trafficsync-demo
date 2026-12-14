@@ -1098,5 +1098,229 @@ setInterval(refreshForward,5000);
 
 })();
           </script> 
+<script>
+(() => {
+
+const roadPanel = document.createElement('div');
+roadPanel.className = 'panel';
+
+roadPanel.innerHTML = `
+<h3>Road Matching Intelligence</h3>
+
+<div class="card">
+Road Candidate
+<div class="value" id="roadName">
+Inactive
+</div>
+</div>
+
+<div class="stats" style="margin-top:10px">
+
+<div class="card">
+Match Status
+<div class="value" id="roadStatus">--</div>
+</div>
+
+<div class="card">
+Confidence Score
+<div class="value" id="roadConfidence">--</div>
+</div>
+
+<div class="card">
+Distance From Road
+<div class="value" id="roadDistance">--</div>
+</div>
+
+<div class="card">
+Heading Difference
+<div class="value" id="roadAngle">--</div>
+</div>
+
+<div class="card">
+OSM Way ID
+<div class="value" id="roadWay"
+style="font-size:18px">--</div>
+</div>
+
+</div>
+
+<p id="roadUpdate">
+Start journey to identify your road.
+</p>
+
+<p>
+Experimental GPS road matching.
+Ambiguous matches are not confirmed roads.
+Confidence score is not a probability.
+</p>
+`;
+
+document.querySelector('footer')
+.before(roadPanel);
+
+document.querySelector('footer').innerHTML =
+'TrafficSync AI V1.5<br>Prototype only. Not a driving safety system.';
+
+let roadBusy = false;
+
+function resetRoad(){
+
+el('roadName').textContent = 'Inactive';
+
+el('roadStatus').style.color = '#a9bacb';
+
+[
+'roadStatus',
+'roadConfidence',
+'roadDistance',
+'roadAngle',
+'roadWay'
+].forEach(id => {
+el(id).textContent = '--';
+});
+
+el('roadUpdate').textContent =
+'Start journey to identify your road.';
+
+}
+
+function formatRoadNumber(value, suffix){
+
+if(value == null || value === ''){
+return '--';
+}
+
+const n = Number(value);
+
+return Number.isFinite(n)
+? n.toFixed(2) + suffix
+: '--';
+
+}
+
+async function refreshRoad(){
+
+if(!running || stopping || !currentUser){
+resetRoad();
+return;
+}
+
+if(!vehicleId || roadBusy)return;
+
+const version = journeyVersion;
+
+roadBusy = true;
+
+try{
+
+const {data,error} =
+await supabaseClient.rpc('live_road_match');
+
+if(error)throw error;
+
+if(!running || stopping ||
+version !== journeyVersion)return;
+
+const r = Array.isArray(data)
+? data[0]
+: data;
+
+if(!r){
+
+resetRoad();
+
+el('roadName').textContent =
+'No reliable match';
+
+el('roadStatus').textContent =
+'Unavailable';
+
+el('roadUpdate').textContent =
+'Waiting for suitable GPS data.';
+
+return;
+
+}
+
+const status =
+r.final_status ??
+r.match_status ??
+'Unconfirmed';
+
+el('roadName').textContent =
+r.road_name ??
+(r.osm_way_id != null
+? 'Unnamed road candidate'
+: 'No reliable match');
+
+el('roadStatus').textContent = status;
+
+el('roadConfidence').textContent =
+formatRoadNumber(r.confidence_score,' / 100');
+
+el('roadDistance').textContent =
+formatRoadNumber(r.distance_m,' m');
+
+el('roadAngle').textContent =
+formatRoadNumber(r.angle_difference,'°');
+
+el('roadWay').textContent =
+r.osm_way_id ?? '--';
+
+const colors = {
+
+'Confirmed Match':'#42d9b0',
+'High Confidence':'#42d9b0',
+'Probable Match':'#fbbf24',
+'Ambiguous':'#fbbf24',
+'Low GPS Accuracy':'#f59e0b',
+'No Reliable Match':'#ef4444'
+
+};
+
+el('roadStatus').style.color =
+colors[status] || '#a9bacb';
+
+el('roadUpdate').textContent =
+'Last updated: ' +
+new Date().toLocaleTimeString();
+
+}catch(e){
+
+if(running && !stopping &&
+version === journeyVersion){
+
+resetRoad();
+
+el('roadName').textContent =
+'Analysis unavailable';
+
+el('roadUpdate').textContent =
+'Road matching error: ' + e.message;
+
+}
+
+}finally{
+
+roadBusy = false;
+
+}
+
+}
+
+const previousStopJourney = stopJourney;
+
+stopJourney = async function(){
+
+resetRoad();
+
+await previousStopJourney();
+
+};
+
+setInterval(refreshRoad,5000);
+
+})();
+</script>
 </body>
 </html>
